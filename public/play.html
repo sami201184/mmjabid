@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>مجابيد - شاشة اللعب Unity</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        html, body { margin:0; padding:0; width:100%; height:100%; background:#10130f; color:#fff; font-family:Arial, sans-serif; overflow:hidden; }
+        #unity-container { width:100vw; height:100vh; display:flex; align-items:center; justify-content:center; background: radial-gradient(circle at center, #24482a 0%, #111 72%); }
+        #unity-canvas { width:100%; height:100%; background:#111; display:none; }
+        #loading-box { text-align:center; max-width:560px; padding:24px; border:1px solid rgba(255,255,255,.15); border-radius:18px; background:rgba(0,0,0,.35); }
+        #loading-box h1 { margin:0 0 12px; font-size:28px; }
+        #loading-box p { line-height:1.9; color:#ddd; }
+        .code { direction:ltr; display:inline-block; padding:4px 10px; border-radius:8px; background:#000; color:#ffd76a; }
+        .progress { width:100%; height:10px; border-radius:99px; background:rgba(255,255,255,.15); overflow:hidden; margin-top:18px; }
+        .bar { width:0%; height:100%; background:#ffd76a; transition:width .2s; }
+        .error { color:#ffb4b4; margin-top:15px; white-space:pre-wrap; }
+    </style>
+</head>
+<body>
+    <div id="unity-container">
+        <canvas id="unity-canvas" tabindex="-1"></canvas>
+        <div id="loading-box">
+            <h1>مجابيد Unity</h1>
+            <p>جاري تجهيز شاشة اللعب للغرفة <span class="code" id="room-code">----</span></p>
+            <p id="status-text">انتظار ملفات Unity WebGL...</p>
+            <div class="progress"><div class="bar" id="progress-bar"></div></div>
+            <div class="error" id="error-box"></div>
+        </div>
+    </div>
+
+<script>
+(function () {
+    const params = new URLSearchParams(location.search);
+    const context = {
+        roomId: (params.get('roomId') || '').toUpperCase(),
+        playerId: params.get('playerId') || '',
+        username: params.get('username') || '',
+        playerIndex: Number(params.get('playerIndex') || 0),
+        decks: Number(params.get('decks') || 5)
+    };
+
+    const roomCode = document.getElementById('room-code');
+    const statusText = document.getElementById('status-text');
+    const errorBox = document.getElementById('error-box');
+    const progressBar = document.getElementById('progress-bar');
+    const canvas = document.getElementById('unity-canvas');
+    roomCode.textContent = context.roomId || 'بدون غرفة';
+
+    const socket = io();
+    let unityInstance = null;
+
+    function sendToUnity(method, payload) {
+        if (!unityInstance) return;
+        try {
+            unityInstance.SendMessage('MujabeedWebBridge', method, typeof payload === 'string' ? payload : JSON.stringify(payload));
+        } catch (err) {
+            console.warn('تعذر الإرسال إلى Unity:', method, err);
+        }
+    }
+
+    window.MujabeedUnityReady = function (json) {
+        console.log('Unity Ready:', json);
+        statusText.textContent = 'تم تشغيل Unity وربطه بالغرفة.';
+        socket.emit('unityReady', context);
+    };
+
+    window.MujabeedUnityAction = function (json) {
+        console.log('Unity Action:', json);
+        socket.emit('unityPlayerAction', {
+            roomId: context.roomId,
+            data: JSON.parse(json || '{}')
+        });
+    };
+
+    socket.on('connect', function () {
+        console.log('Socket connected:', socket.id);
+        if (context.roomId) socket.emit('unityJoinRoom', context);
+    });
+
+    socket.on('unityRoomState', function (data) {
+        sendToUnity('OnRoomStateJson', data);
+    });
+
+    socket.on('unityGameState', function (data) {
+        sendToUnity('OnGameStateJson', data);
+    });
+
+    function loadUnity() {
+        const loaderUrl = '/unity/Build/unity.loader.js';
+        const config = {
+            dataUrl: '/unity/Build/unity.data',
+            frameworkUrl: '/unity/Build/unity.framework.js',
+            codeUrl: '/unity/Build/unity.wasm',
+            streamingAssetsUrl: '/unity/StreamingAssets',
+            companyName: 'Mujabeed',
+            productName: 'Mujabeed',
+            productVersion: '1.0'
+        };
+
+        const script = document.createElement('script');
+        script.src = loaderUrl;
+        script.onload = function () {
+            if (typeof createUnityInstance !== 'function') {
+                showMissingBuild();
+                return;
+            }
+
+            canvas.style.display = 'block';
+            statusText.textContent = 'تحميل Unity...';
+
+            createUnityInstance(canvas, config, function (progress) {
+                progressBar.style.width = Math.round(progress * 100) + '%';
+            }).then(function (instance) {
+                unityInstance = instance;
+                document.getElementById('loading-box').style.display = 'none';
+                sendToUnity('OnBrowserContextJson', context);
+            }).catch(function (message) {
+                errorBox.textContent = 'خطأ تشغيل Unity:\n' + message;
+            });
+        };
+        script.onerror = showMissingBuild;
+        document.body.appendChild(script);
+    }
+
+    function showMissingBuild() {
+        statusText.innerHTML = 'لم يتم وضع Build حق Unity بعد.<br>ابنِ المشروع من Unity بصيغة WebGL، ثم انسخ الملفات داخل <span class="code">public/unity</span>.';
+        progressBar.style.width = '100%';
+    }
+
+    loadUnity();
+})();
+</script>
+</body>
+</html>
